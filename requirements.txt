@@ -1,0 +1,15 @@
+python-jobspy
+requests
+supabase
+google-genai
+notion-client
+pydantic
+apify-client
+langgraph
+langchain
+langchain-core
+fastapi
+uvicorn
+sse-starlette
+cryptography
+python-dotenv
