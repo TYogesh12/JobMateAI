@@ -1,8 +1,9 @@
 import asyncio
 import json
 import logging
-from typing import Optional, Dict, Any
-from fastapi import FastAPI, HTTPException, Request
+import uuid
+from typing import Optional, Dict, Any, List
+from fastapi import FastAPI, HTTPException, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from sse_starlette.sse import EventSourceResponse
 from pydantic import BaseModel
@@ -16,16 +17,54 @@ from src.schemas.user import UserNotionConfig
 setup_logging()
 logger = logging.getLogger("app.server")
 
-app = FastAPI(title="JobHunt Autonomous Multi-Agent API", version="2.0.0")
+app = FastAPI(title="JobMateAI Multi-Agent API", version="2.0.0")
 
-# Enable CORS for local and hosted frontends (e.g. Agent Chat UI)
+# Enable CORS for frontend clients
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Adjust to specific domains in production
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class SchedulerTriggerRequest(BaseModel):
+    user_id: str
+
+@app.post("/api/scheduler/trigger")
+async def trigger_scheduler(req: SchedulerTriggerRequest, background_tasks: BackgroundTasks):
+    logger.info(f"Received scheduler trigger for user: {req.user_id}")
+    
+    async def run_autonomous_scan():
+        try:
+            # Here we would fetch user BYOK key and config from Supabase.
+            # For demonstration, we assume defaults are set.
+            initial_state = {
+                "user_id": req.user_id,
+                "session_id": f"cron_{uuid.uuid4().hex[:8]}",
+                "user_notion_config": None,
+                "messages": [HumanMessage(content="Autonomous scheduled scan. Fetch new jobs until quota is met.")],
+                "target_strong_quota": 10,
+                "current_strong_count": 0,
+                "pagination_offset": 0,
+                "raw_jobs": [],
+                "validated_jobs": [],
+                "novel_jobs": [],
+                "evaluated_jobs": [],
+                "metrics": {},
+                "errors": [],
+                "requires_user_clarification": False,
+                "clarification_prompt": None
+            }
+            logger.info("Executing autonomous ReAct loop...")
+            await job_discovery_agent.ainvoke(initial_state)
+            logger.info("Autonomous scan completed.")
+        except Exception as e:
+            logger.error(f"Autonomous scan failed: {e}")
+            
+    background_tasks.add_task(run_autonomous_scan)
+    return {"status": "accepted", "message": "Autonomous scan triggered in background."}
 
 class ChatRequest(BaseModel):
     message: str
@@ -33,39 +72,101 @@ class ChatRequest(BaseModel):
     session_id: Optional[str] = None
     notion_config: Optional[UserNotionConfig] = None
 
-# Active session locks to debounce rapid-fire clicks / race conditions
+class ThreadCreate(BaseModel):
+    thread_id: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
+
 active_sessions = set()
 
-@app.get("/health")
-async def health_check():
-    return {"status": "healthy", "service": "jobhunt-agent-api", "version": "2.0.0"}
+@app.get("/")
+async def root():
+    return {"status": "ok", "service": "JobMateAI API", "version": "2.0.0"}
 
-@app.post("/chat/stream")
-async def chat_stream_endpoint(request: ChatRequest):
-    """
-    Server-Sent Events (SSE) streaming endpoint:
-    Streams real-time agent thoughts, step progression, and final answers to the chat UI.
-    """
-    user_message = SecurityGuardrails.sanitize_user_message(request.message)
-    session_id = request.session_id or f"session_{request.user_id}"
-    
-    # Thread Debouncing / Lock Check
-    if session_id in active_sessions:
-        raise HTTPException(
-            status_code=429,
-            detail="A job discovery run is already in progress for this session. Please wait for it to complete."
-        )
+@app.get("/info")
+async def get_info():
+    return {
+        "version": "2.0.0",
+        "status": "ok",
+        "graphs": ["jobmate_agent", "agent"]
+    }
 
-    async def event_generator():
-        active_sessions.add(session_id)
-        logger.info(f"Started LangGraph run for session '{session_id}' (User: {request.user_id})")
+@app.get("/assistants")
+async def get_assistants():
+    return [{
+        "assistant_id": "jobmate_agent",
+        "graph_id": "jobmate_agent",
+        "created_at": "2026-08-25T00:00:00Z",
+        "updated_at": "2026-08-25T00:00:00Z",
+        "config": {},
+        "metadata": {}
+    }]
+
+@app.post("/threads/search")
+async def search_threads(request: Request):
+    return []
+
+@app.get("/threads")
+async def get_threads():
+    return []
+
+@app.post("/threads")
+async def create_thread(req: Optional[ThreadCreate] = None):
+    tid = (req and req.thread_id) or str(uuid.uuid4())
+    return {
+        "thread_id": tid,
+        "created_at": "2026-08-25T00:00:00Z",
+        "updated_at": "2026-08-25T00:00:00Z",
+        "metadata": (req and req.metadata) or {},
+        "status": "idle",
+        "values": {}
+    }
+
+@app.get("/threads/{thread_id}")
+async def get_thread_by_id(thread_id: str):
+    return {
+        "thread_id": thread_id,
+        "created_at": "2026-08-25T00:00:00Z",
+        "updated_at": "2026-08-25T00:00:00Z",
+        "metadata": {},
+        "status": "idle",
+        "values": {}
+    }
+
+@app.get("/threads/{thread_id}/state")
+async def get_thread_state(thread_id: str):
+    return {
+        "values": {"messages": []},
+        "next": [],
+        "tasks": []
+    }
+
+@app.get("/threads/{thread_id}/history")
+@app.post("/threads/{thread_id}/history")
+async def get_thread_history(thread_id: str):
+    return []
+
+@app.post("/threads/{thread_id}/runs/stream")
+async def run_thread_stream(thread_id: str, request: Request):
+    body = await request.json()
+    input_data = body.get("input", {})
+    messages = input_data.get("messages", [])
+    user_msg_text = "Scan fresh AI jobs in India"
+    if messages and len(messages) > 0:
+        last = messages[-1]
+        user_msg_text = last.get("content", "") if isinstance(last, dict) else str(last)
+
+    async def sse_adapter():
+        active_sessions.add(thread_id)
+        human_msg_id = f"human_{uuid.uuid4().hex[:8]}"
+        ai_msg_id = f"ai_{uuid.uuid4().hex[:8]}"
         
+        logger.info(f"Starting LangGraph run for thread '{thread_id}': '{user_msg_text}'")
         try:
             initial_state = {
-                "user_id": request.user_id,
-                "session_id": session_id,
-                "user_notion_config": request.notion_config,
-                "messages": [HumanMessage(content=user_message)],
+                "user_id": "default_user",
+                "session_id": thread_id,
+                "user_notion_config": None,
+                "messages": [HumanMessage(content=SecurityGuardrails.sanitize_user_message(user_msg_text))],
                 "raw_jobs": [],
                 "validated_jobs": [],
                 "novel_jobs": [],
@@ -76,52 +177,102 @@ async def chat_stream_endpoint(request: ChatRequest):
                 "clarification_prompt": None
             }
             
-            # Stream node transitions
-            async for event in job_discovery_agent.astream_events(initial_state, version="v2"):
-                event_kind = event.get("event")
-                node_name = event.get("name")
-                
-                # Emit real-time status updates as nodes complete
-                if event_kind == "on_chain_end" and node_name in [
-                    "supervisor",
-                    "parallel_ingestion",
-                    "ingestion_barrier",
-                    "parallel_evaluation",
-                    "storage_and_sync",
-                    "responder"
-                ]:
-                    output_data = event.get("data", {}).get("output", {})
-                    yield {
-                        "event": "node_complete",
-                        "data": json.dumps({
-                            "node": node_name,
-                            "summary": f"Completed step: {node_name}",
-                            "metrics": output_data.get("metrics")
-                        })
-                    }
-                    
-                # Emit final message output
-                elif event_kind == "on_chat_model_end" or (event_kind == "on_chain_end" and node_name == "responder"):
-                    final_messages = event.get("data", {}).get("output", {}).get("messages", [])
-                    if final_messages:
-                        yield {
-                            "event": "message",
-                            "data": json.dumps({"content": final_messages[-1].content})
-                        }
-                        
-            yield {"event": "done", "data": json.dumps({"status": "completed"})}
-            
-        except Exception as e:
-            logger.error(f"Error during agent execution for session {session_id}: {e}")
+            # Send metadata header
             yield {
-                "event": "error",
-                "data": json.dumps({"error": f"Agent run encountered an issue: {str(e)}"})
+                "event": "metadata",
+                "data": json.dumps({"run_id": thread_id})
+            }
+            
+            # Emit user message immediately so it renders in the chat UI
+            yield {
+                "event": "values",
+                "data": json.dumps({
+                    "messages": [
+                        {
+                            "type": "human",
+                            "content": user_msg_text,
+                            "id": human_msg_id
+                        }
+                    ]
+                })
+            }
+            
+            # Execute the LangGraph discovery workflow
+            final_output = await job_discovery_agent.ainvoke(initial_state)
+            
+            # Emit status updates
+            yield {
+                "event": "updates",
+                "data": json.dumps({
+                    "responder": {
+                        "metrics": final_output.get("metrics", {})
+                    }
+                })
+            }
+            
+            # Emit full conversation with final AI message
+            ai_msgs = final_output.get("messages", [])
+            ai_text = ai_msgs[-1].content if ai_msgs else "Discovery completed."
+            
+            yield {
+                "event": "values",
+                "data": json.dumps({
+                    "messages": [
+                        {
+                            "type": "human",
+                            "content": user_msg_text,
+                            "id": human_msg_id
+                        },
+                        {
+                            "type": "ai",
+                            "content": ai_text,
+                            "id": ai_msg_id
+                        }
+                    ]
+                })
+            }
+            
+            # Send valid JSON end event to satisfy client parser
+            yield {
+                "event": "end",
+                "data": json.dumps({"status": "completed"})
+            }
+            
+        except asyncio.CancelledError:
+            logger.warning(f"Thread {thread_id} was cancelled by client disconnection.")
+            raise
+        except Exception as e:
+            logger.error(f"Error during execution of thread {thread_id}: {e}", exc_info=True)
+            yield {
+                "event": "values",
+                "data": json.dumps({
+                    "messages": [
+                        {
+                            "type": "human",
+                            "content": user_msg_text,
+                            "id": human_msg_id
+                        },
+                        {
+                            "type": "ai",
+                            "content": f"### Execution Error\nAn error occurred: {str(e)}",
+                            "id": ai_msg_id
+                        }
+                    ]
+                })
+            }
+            yield {
+                "event": "end",
+                "data": json.dumps({"status": "error"})
             }
         finally:
-            active_sessions.discard(session_id)
-            logger.info(f"Released session lock for '{session_id}'")
+            active_sessions.discard(thread_id)
+            logger.info(f"Released session lock for thread '{thread_id}'")
 
-    return EventSourceResponse(event_generator())
+    return EventSourceResponse(sse_adapter(), ping=15)
+
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy", "service": "jobmate-agent-api", "version": "2.0.0"}
 
 if __name__ == "__main__":
     import uvicorn

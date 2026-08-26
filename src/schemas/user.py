@@ -44,3 +44,8 @@ class UserProfile(BaseModel):
     parsed_profile: Optional[ParsedCandidateProfile] = None
     search_preferences: Optional[ParsedSearchPreferences] = None
     notion_config: Optional[UserNotionConfig] = None
+    
+    # Autonomous Scheduling & BYOK
+    gemini_api_key: Optional[str] = None
+    target_strong_quota: int = 10
+    schedule_times: List[str] = Field(default_factory=lambda: ["09:00", "13:00", "17:00", "21:00"])

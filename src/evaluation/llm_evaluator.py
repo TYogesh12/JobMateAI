@@ -50,7 +50,7 @@ def evaluate_job(job: JobRecord, candidate_profile: str, search_preferences: str
             time.sleep(4)
             
             response = client.models.generate_content(
-                model='gemini-3.6-flash',
+                model='gemini-3.5-flash-lite',
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",

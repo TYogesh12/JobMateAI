@@ -1,16 +1,19 @@
-from typing import TypedDict, List, Dict, Any, Optional
+from typing import TypedDict, List, Dict, Any, Optional, Annotated
+from langgraph.graph.message import add_messages
 from langchain_core.messages import BaseMessage
 from src.schemas.job import JobRecord
 from src.schemas.user import UserNotionConfig
 
 class JobDiscoveryState(TypedDict):
+    is_last_step: bool
+    remaining_steps: int
     # Multi-tenant and Session context
     user_id: str
     session_id: str
     user_notion_config: Optional[UserNotionConfig]
     
     # Conversational messages
-    messages: List[BaseMessage]
+    messages: Annotated[list[BaseMessage], add_messages]
     
     # Target preferences & profile
     candidate_profile: str
@@ -31,3 +34,8 @@ class JobDiscoveryState(TypedDict):
     # Human-in-the-loop triggers
     requires_user_clarification: bool
     clarification_prompt: Optional[str]
+    
+    # Autonomous scheduling state
+    target_strong_quota: Optional[int]
+    current_strong_count: Optional[int]
+    pagination_offset: Optional[int]
